@@ -90,17 +90,15 @@ public class CrossChannelInvocationsWriteOpsAndEventEmitChecker<H extends HeapVa
 
 		if (graph.getDescriptor().getName().equals("Invoke")) {
 			Collection<Statement> entryPoints = graph.getEntrypoints();
-
-			Set<Statement> writeOps = getWriteOperations(graph);
-			if (!writeOps.isEmpty())
-				for (Statement e : entryPoints) {
-					for (Statement w : writeOps)
-						if (CFGUtils.existPath(graph, e, w, Search.DFS))
-							tool.warnOn(w, "Detected possible uncommited write operations");
-				}
-
-			interproceduralAnalysisWriteOps(tool, graph, new HashSet<CodeMember>());
-
+			/*
+			 * Set<Statement> writeOps = getWriteOperations(graph); if
+			 * (!writeOps.isEmpty()) for (Statement e : entryPoints) { for
+			 * (Statement w : writeOps) if (CFGUtils.existPath(graph, e, w,
+			 * Search.DFS)) tool.warnOn(w,
+			 * "Detected possible uncommited write operations"); }
+			 * interproceduralAnalysisWriteOps(tool, graph, new
+			 * HashSet<CodeMember>());
+			 */
 			Set<Statement> eventEmits = getEventEmits(graph);
 			if (!eventEmits.isEmpty())
 				for (Statement e : entryPoints) {
@@ -164,7 +162,8 @@ public class CrossChannelInvocationsWriteOpsAndEventEmitChecker<H extends HeapVa
 		for (Statement n : graph.getNodes()) {
 			List<Call> calls = CFGUtils.extractCallsFromStatement(n);
 			for (Call c : calls) {
-				if (c.getTargetName().equals("SetEvent") && c.getParameters().length == 2)
+				if (c.getTargetName().equals("SetEvent")
+						&& (c.getParameters().length == 2 || c.getParameters().length == 3))
 					result.add(n);
 			}
 		}

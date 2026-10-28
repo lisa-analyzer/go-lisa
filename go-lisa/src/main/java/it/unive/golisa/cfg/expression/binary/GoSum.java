@@ -17,6 +17,8 @@ import it.unive.lisa.symbolic.value.operator.binary.BinaryOperator;
 import it.unive.lisa.symbolic.value.operator.binary.NumericNonOverflowingAdd;
 import it.unive.lisa.symbolic.value.operator.binary.StringConcat;
 import it.unive.lisa.type.Type;
+import it.unive.lisa.type.Untyped;
+
 import java.util.Set;
 
 /**
@@ -47,8 +49,8 @@ public class GoSum extends it.unive.lisa.program.cfg.statement.BinaryExpression 
 	public <A extends AbstractLattice<A>, D extends AbstractDomain<A>> AnalysisState<A> fwdBinarySemantics(
 			InterproceduralAnalysis<A, D> interprocedural, AnalysisState<A> state, SymbolicExpression left,
 			SymbolicExpression right, StatementStore<A> expressions) throws SemanticException {
-		BinaryOperator op;
-		Type type;
+		BinaryOperator op = NumericNonOverflowingAdd.INSTANCE;
+		Type type = Untyped.INSTANCE;
 		AnalysisState<A> result = state.bottom();
 
 		if (left.getStaticType().isNumericType() && right.getStaticType().isNumericType()) {
@@ -64,19 +66,42 @@ public class GoSum extends it.unive.lisa.program.cfg.statement.BinaryExpression 
 		} else {
 			Set<Type> ltypes = interprocedural.getAnalysis().getRuntimeTypesOf(state, left, this);
 			Set<Type> rtypes = interprocedural.getAnalysis().getRuntimeTypesOf(state, right, this);
-			for (Type leftType : ltypes)
-				for (Type rightType : rtypes) {
-					if (leftType.isStringType() || rightType.isStringType()) {
-						op = StringConcat.INSTANCE;
-						type = GoStringType.INSTANCE;
-					} else if (leftType.isNumericType() || rightType.isNumericType()) {
-						op = NumericNonOverflowingAdd.INSTANCE;
-						type = resultType(leftType, rightType);
-					} else
-						continue;
-					result = result.lub(interprocedural.getAnalysis().smallStepSemantics(state,
-							new BinaryExpression(type, left, right, op, getLocation()), this));
+			
+			boolean isStringType = false;
+			boolean isNumericType = false;
+			Type leftNumericalType = Untyped.INSTANCE;
+			Type rightNumericalType = Untyped.INSTANCE;
+			for (Type leftType : ltypes) {
+				if (leftType.isStringType()) {
+					isStringType = true;
+					break;
+				} else if(leftType.isNumericType()) {
+					isNumericType = true;
+					leftNumericalType = leftType;
 				}
+			}
+			
+			if(!isStringType)
+				for(Type rightType : rtypes) {
+					if (rightType.isStringType()) {
+						isStringType = true;
+						break;
+					} else if(rightType.isNumericType()) {
+						isNumericType = true;
+						rightNumericalType = rightType;
+					}
+			}
+			
+			if (isStringType) {
+				op = StringConcat.INSTANCE;
+				type = GoStringType.INSTANCE;
+			} else if (isNumericType) {
+				type = resultType(leftNumericalType, rightNumericalType);
+			}
+			
+			result = result.lub(interprocedural.getAnalysis().smallStepSemantics(state,
+					 new BinaryExpression(type, left, right, op, getLocation()), this));
+		
 		}
 		return result;
 	}

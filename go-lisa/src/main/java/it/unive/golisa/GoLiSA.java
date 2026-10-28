@@ -132,6 +132,10 @@ public class GoLiSA {
 				"dump additional info to improve user experience if allowed by the analysis");
 		dumpAdditionalAnalysisInfo.setRequired(false);
 		options.addOption(dumpAdditionalAnalysisInfo);
+		
+		Option nepf_opt = new Option("noEntryPointsFallback", false, "If no entrypoints are detected during analysis, treat all functions as entrypoints");
+		nepf_opt.setRequired(false);
+		options.addOption(nepf_opt);
 
 		Option helpOption = new Option("h", "help", false, "Print this help message");
 		options.addOption(helpOption);
@@ -289,7 +293,7 @@ public class GoLiSA {
 				theDir.mkdirs();
 
 			Program program = lisaExecution(fInfo.getInput(), annotationSet, cmd.getOptionValue("framework"), analysis,
-					conf);
+					cmd.hasOption(nepf_opt), conf);
 
 			if (crossContractAnalysis && program != null) {
 				if (analysis.equals("cchi")) {
@@ -334,7 +338,7 @@ public class GoLiSA {
 					System.err.println("Invalid analysis option requiring phase 2: " + analysis);
 
 				}
-				lisaExecution(fInfo.getInput(), annotationSet, cmd.getOptionValue("framework"), analysis, conf);
+				lisaExecution(fInfo.getInput(), annotationSet, cmd.getOptionValue("framework"), analysis, cmd.hasOption(nepf_opt), conf);
 			}
 
 			if (crossContractAnalysis) {
@@ -364,7 +368,7 @@ public class GoLiSA {
 									.add(new CrossChannelInvocationsWriteOpsAndEventEmitChecker<>(cchisToCheck,
 											cmd.hasOption(dumpAdditionalAnalysisInfo)));
 							lisaExecution(fi.getInput(), annotationSet, cmd.getOptionValue("framework"), "cchi-write",
-									cchis2);
+									cmd.hasOption(nepf_opt), cchis2);
 						}
 					}
 
@@ -377,83 +381,90 @@ public class GoLiSA {
 	}
 
 	private static Program lisaExecution(String filePath, AnnotationSet[] annotationSet, String framework,
-			String analysis,
-			LiSAConfiguration conf) {
-		Program program = null;
+        String analysis, boolean noEntryPointsFallback, LiSAConfiguration conf) {
 
-		try {
+    Program program;
 
-			program = GoFrontEnd.processFile(filePath);
+    try {
+        program = GoFrontEnd.processFile(filePath);
 
-			AnnotationLoader annotationLoader = new AnnotationLoader();
-			annotationLoader.addAnnotationSet(annotationSet);
-			annotationLoader.load(program);
+        // Load annotations
+        AnnotationLoader annotationLoader = new AnnotationLoader();
+        annotationLoader.addAnnotationSet(annotationSet);
+        annotationLoader.load(program);
 
-			EntryPointLoader entryLoader = new EntryPointLoader();
-			entryLoader.addEntryPoints(EntryPointsFactory.getEntryPoints(framework));
-			entryLoader.load(program);
+        // Load framework-specific entry points
+        EntryPointLoader entryLoader = new EntryPointLoader();
+        entryLoader.addEntryPoints(EntryPointsFactory.getEntryPoints(framework));
+        entryLoader.load(program);
 
-			if (!entryLoader.isEntryFound()) {
-				Set<Pair<CodeAnnotation, CodeMemberDescriptor>> appliedAnnotations = annotationLoader
-						.getAppliedAnnotations();
+        // Infer entry points from annotations if none were found
+        if (!entryLoader.isEntryFound()) {
+            Set<Pair<CodeAnnotation, CodeMemberDescriptor>> appliedAnnotations =
+                    annotationLoader.getAppliedAnnotations();
 
-				// if(EntryPointsUtils.containsPossibleEntryPointsForAnalysis(appliedAnnotations,
-				// annotationSet)) {
-				Set<CFG> cfgs = EntryPointsUtils.computeEntryPointSetFromPossibleEntryPointsForAnalysis(program,
-						appliedAnnotations, annotationSet);
-				for (CFG c : cfgs)
-					program.addEntryPoint(c);
-				// }
+            Set<CFG> inferredEntryPoints =
+                    EntryPointsUtils.computeEntryPointSetFromPossibleEntryPointsForAnalysis(
+                            program, appliedAnnotations, annotationSet);
 
-			}
+            inferredEntryPoints.forEach(program::addEntryPoint);
+        }
 
-			if (analysis.equals("numerical-issues") || analysis.equals("div-by-zero")
-					|| isContractAPIHyperledgerFabric(program, framework))
-				for (CFG c : program.getAllCFGs())
-					program.addEntryPoint(c);
+        // Some analyses require all CFGs to be analyzed.
+        boolean analyzeAllCFGs =
+                "numerical-issues".equals(analysis)
+                || "div-by-zero".equals(analysis)
+                || isContractAPIHyperledgerFabric(program, framework);
 
-			if (!program.getEntryPoints().isEmpty()) {
-				conf.interproceduralAnalysis = new ContextBasedAnalysis<>();
-				conf.callGraph = new RTACallGraph();
-			} else
-				LOG.info("Entry points not found!");
+        if (analyzeAllCFGs) {
+            program.getAllCFGs().forEach(program::addEntryPoint);
+        }
 
-		} catch (ParseCancellationException e) {
-			// a parsing error occurred
-			System.err.println("Parsing error.");
-			return null;
-		} catch (IOException e) {
-			// the file does not exists
-			System.err.println("File " + filePath + "does not exist.");
-			return null;
-		} catch (UnsupportedOperationException e1) {
-			// an unsupported operations has been encountered
-			System.err.println(e1 + " " + e1.getStackTrace()[0].toString());
-			e1.printStackTrace();
-			return null;
-		} catch (Exception e2) {
-			// other exception
-			e2.printStackTrace();
-			System.err.println(e2 + " " + e2.getStackTrace()[0].toString());
-			return null;
-		}
+        // Optionally fall back to treating all CFGs as entry points.
+        if (program.getEntryPoints().isEmpty() && noEntryPointsFallback) {
+            program.getAllCFGs().forEach(program::addEntryPoint);
+        }
 
-		if (program != null) {
-			if (AnalysisPreRequirementsUtils.satisfyPrerequirements(program, analysis)) {
-				LiSA lisa = new LiSA(conf);
-				try {
-					lisa.run(program);
-				} catch (Exception e) {
-					// an error occurred during the analysis
-					e.printStackTrace();
-					return program;
-				}
-			} else {
-				System.out.println("Pre-requirements for the analysis not found!");
-			}
-		}
-		return program;
-	}
+        // Configure interprocedural analysis when entry points are available.
+        if (!program.getEntryPoints().isEmpty()) {
+            conf.interproceduralAnalysis = new ContextBasedAnalysis<>();
+            conf.callGraph = new RTACallGraph();
+        } else {
+            LOG.info(noEntryPointsFallback
+                    ? "No CFG computed!"
+                    : "Entry points not found!");
+        }
+
+    } catch (ParseCancellationException e) {
+        LOG.error("Parsing error in file " + filePath, e);
+        return null;
+    } catch (IOException e) {
+        LOG.error("Unable to read file " + filePath, e);
+        return null;
+    } catch (UnsupportedOperationException e) {
+        LOG.error("Unsupported operation while processing file " + filePath, e);
+        return null;
+    } catch (Exception e) {
+        LOG.error("Unexpected error while processing file " + filePath, e);
+        return null;
+    }
+
+    // Check analysis prerequisites before running LiSA
+    if (!AnalysisPreRequirementsUtils.satisfyPrerequirements(program, analysis)) {
+        LOG.info("Prerequisites for analysis '" + analysis + "' are not satisfied.");
+        return program;
+    }
+
+    LiSA lisa = new LiSA(conf);
+
+    try {
+        lisa.run(program);
+    } catch (Exception e) {
+        LOG.error("Error while running analysis '" + analysis + "'", e);
+    }
+
+    return program;
+}
 
 	private static boolean isContractAPIHyperledgerFabric(Program program, String framework) {
 		boolean isContractAPI = framework.toUpperCase().equals("HYPERLEDGER-FABRIC") && program.getUnits().stream()

@@ -8,6 +8,8 @@ import it.unive.golisa.cfg.type.composite.GoPointerType;
 import it.unive.golisa.cfg.type.composite.GoTupleType;
 import it.unive.golisa.cfg.utils.CFGUtils;
 import it.unive.golisa.cfg.utils.CFGUtils.Search;
+import it.unive.golisa.checker.hf.readwrite.ReadWriteHFUtils;
+import it.unive.golisa.hf.util.HFUtils;
 import it.unive.golisa.program.cfg.VariableScopingCFG;
 import it.unive.lisa.analysis.SimpleAbstractDomain;
 import it.unive.lisa.analysis.nonrelational.heap.HeapEnvironment;
@@ -158,7 +160,8 @@ public class EventEmitWithNoSuccessChecker<H extends HeapValue<H>, T extends Typ
 		for (Statement node : graph.getNodeList()) {
 			List<Call> calls = CFGUtils.extractCallsFromStatement(node);
 			for (Call c : calls)
-				if (c.getTargetName().equals("Success"))
+				if (c.getTargetName().equals("Success")
+						|| mayReturnSuccess(c.getTargetName()))
 					successResponseNodes.add(node);
 			if (node instanceof Return) {
 				if (isContractAPI || isInvokeReturnErrors) {
@@ -190,6 +193,24 @@ public class EventEmitWithNoSuccessChecker<H extends HeapValue<H>, T extends Typ
 			return true;
 
 		return false;
+	}
+
+	/**
+	 * Yields {@code true} if a call to {@code targetName} may indicate that
+	 * the chaincode operation succeeded, i.e., it is either a state
+	 * read/write operation of the chaincode stub (e.g., {@code PutState},
+	 * {@code GetState}) or any other {@code shim}/{@code ChaincodeStub}
+	 * function or method that may return an {@code error} (e.g.,
+	 * {@code SetEvent}, {@code GetCreator}, {@code InvokeChaincode}),
+	 * reached without raising an error.
+	 *
+	 * @param targetName the name of the called target
+	 *
+	 * @return {@code true} if a call to {@code targetName} may indicate
+	 *             success
+	 */
+	private boolean mayReturnSuccess(String targetName) {
+		return ReadWriteHFUtils.isReadOrWriteCall(targetName) || HFUtils.mayReturnError(targetName);
 	}
 
 	private boolean invokeReturnError(Statement node) {

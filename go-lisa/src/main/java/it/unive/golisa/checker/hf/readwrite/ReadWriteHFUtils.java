@@ -73,7 +73,18 @@ public class ReadWriteHFUtils {
 	 * @return {@code true} if the call is a read or write operation
 	 */
 	public static boolean isReadOrWriteCall(Call call) {
-		return signatures.stream().anyMatch(e -> e.getSignature().equals(call.getTargetName()));
+		return isReadOrWriteCall(call.getTargetName());
+	}
+
+	/**
+	 * Yields {@code true} if the target name is a read or write operation.
+	 *
+	 * @param targetName the name of the called target
+	 *
+	 * @return {@code true} if the target name is a read or write operation
+	 */
+	public static boolean isReadOrWriteCall(String targetName) {
+		return signatures.stream().anyMatch(e -> e.getSignature().equals(targetName));
 	}
 
 	/**

@@ -164,36 +164,5 @@ public class Next extends NativeCFG {
 		}
 	}
 
-	/**
-	 * The Next operator returning the second parameter of the tuple expression
-	 * result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class NextOperatorSecondParameter implements UnaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final NextOperatorSecondParameter INSTANCE = new NextOperatorSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected NextOperatorSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "Next_second";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> argument) {
-			return Collections.singleton(GoErrorType.INSTANCE);
-		}
-	}
 
 }

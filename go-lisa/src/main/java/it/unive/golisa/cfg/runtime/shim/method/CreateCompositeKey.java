@@ -13,25 +13,28 @@ import it.unive.lisa.analysis.SemanticException;
 import it.unive.lisa.analysis.StatementStore;
 import it.unive.lisa.interprocedural.InterproceduralAnalysis;
 import it.unive.lisa.program.CompilationUnit;
+import it.unive.lisa.program.Unit;
+import it.unive.lisa.program.annotations.Annotation;
 import it.unive.lisa.program.annotations.Annotations;
 import it.unive.lisa.program.cfg.CFG;
 import it.unive.lisa.program.cfg.CodeLocation;
+import it.unive.lisa.program.cfg.CodeMember;
 import it.unive.lisa.program.cfg.CodeMemberDescriptor;
 import it.unive.lisa.program.cfg.NativeCFG;
 import it.unive.lisa.program.cfg.Parameter;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
+import it.unive.lisa.program.cfg.statement.call.ResolvedCall;
 import it.unive.lisa.symbolic.SymbolicExpression;
-import it.unive.lisa.symbolic.heap.HeapDereference;
 import it.unive.lisa.symbolic.value.Constant;
-import it.unive.lisa.symbolic.value.MemoryPointer;
+import it.unive.lisa.symbolic.value.Identifier;
 import it.unive.lisa.symbolic.value.TernaryExpression;
 import it.unive.lisa.symbolic.value.operator.ternary.TernaryOperator;
 import it.unive.lisa.type.Type;
 import it.unive.lisa.type.TypeSystem;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -112,118 +115,59 @@ public class CreateCompositeKey extends NativeCFG {
 				InterproceduralAnalysis<A, D> interprocedural, AnalysisState<A> state, SymbolicExpression left,
 				SymbolicExpression middle, SymbolicExpression right, StatementStore<A> expressions)
 				throws SemanticException {
-			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(), GoStringType.INSTANCE,
-					GoErrorType.INSTANCE);
-			AnalysisState<A> result = state.bottom();
-			// Retrieves all the identifiers reachable from expr
-			Collection<SymbolicExpression> reachableIds = interprocedural.getAnalysis().reachableFrom(state, left,
-					this).elements;
-			for (SymbolicExpression id : reachableIds) {
-				if (id instanceof MemoryPointer)
-					continue;
-				Set<Type> idTypes = interprocedural.getAnalysis().getRuntimeTypesOf(state, id, this);
-				for (Type t : idTypes) {
-					if (t.isPointerType()) {
-						HeapDereference derefId = new HeapDereference(t.asPointerType().getInnerType(), id,
-								getLocation());
-						TernaryExpression leftExp = new TernaryExpression(GoStringType.INSTANCE,
-								new Constant(getStaticType(), 1, getLocation()), middle,
-								new Constant(getStaticType(), 1, getLocation()),
-								CreateCompositeKeyOperatorFirstParameter.INSTANCE, getLocation());
-						TernaryExpression rightExp = new TernaryExpression(GoErrorType.INSTANCE,
-								new Constant(getStaticType(), 1, getLocation()), middle,
-								new Constant(getStaticType(), 1, getLocation()),
-								CreateCompositeKeyOperatorSecondParameter.INSTANCE, getLocation());
-						AnalysisState<A> tupleState = GoTupleExpression.allocateTupleExpression(interprocedural, state,
-								new Annotations(), original, getLocation(), tupleType,
-								leftExp,
-								rightExp);
+					
+			Type strType = GoStringType.INSTANCE;
 
-						result = result.lub(tupleState);
-					} else {
-						TernaryExpression leftExp = new TernaryExpression(GoStringType.INSTANCE,
-								new Constant(getStaticType(), 1, getLocation()), middle,
-								new Constant(getStaticType(), 1, getLocation()),
-								CreateCompositeKeyOperatorFirstParameter.INSTANCE, getLocation());
-						TernaryExpression rightExp = new TernaryExpression(GoErrorType.INSTANCE,
-								new Constant(getStaticType(), 1, getLocation()), middle,
-								new Constant(getStaticType(), 1, getLocation()),
-								CreateCompositeKeyOperatorSecondParameter.INSTANCE, getLocation());
-						AnalysisState<A> tupleState = GoTupleExpression.allocateTupleExpression(interprocedural, state,
-								new Annotations(), original, getLocation(), tupleType,
-								leftExp,
-								rightExp);
+			GoTupleType tupleType = GoTupleType.getTupleTypeOf(original.getLocation(), strType, GoErrorType.INSTANCE);
 
-						result = result.lub(tupleState);
-					}
+			Unit unit = getProgram().getUnit("shim");
+			Collection<CodeMember> members = unit.getCodeMembersByName("CreateCompositeKey");
+
+			Annotations annots = new Annotations();
+			for (CodeMember cm : members) {
+				for (Annotation a : cm.getDescriptor().getAnnotations()) {
+					annots.addAnnotation(a);
 				}
 			}
 
-			return result;
-		}
-	}
+			if (original instanceof ResolvedCall)
+				for (CodeMember target : ((ResolvedCall) original).getTargets())
+					for (Annotation ann : target.getDescriptor().getAnnotations())
+						annots.addAnnotation(ann);
+			
+			
+			TernaryOperator operator = new TernaryOperator() {
+				
+				@Override
+				public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
+					Set<Type> result = new HashSet<>();
+					result.add(tupleType);
+					return result;
+				}
+			};
+			
+			AnalysisState<A> pState = interprocedural.getAnalysis().smallStepSemantics(state, new TernaryExpression(getStaticType(), left, middle, right, operator, getLocation()), original);
+			
+			AnalysisState<A> ret = state.bottom();
+			
+			for(SymbolicExpression exp : interprocedural.getAnalysis().rewrite(state, state.getExecutionExpressions(), original)) {
+				if(exp instanceof Identifier) {
+					Identifier v = (Identifier) exp;
+					for (Annotation ann : annots)
+						v.addAnnotation(ann);
+				}
+				
+				ret = ret.lub(GoTupleExpression.allocateTupleExpression(interprocedural, pState,
+					annots, 
+					this,
+					getLocation(), 
+					tupleType,
+					exp,
+					new Constant(GoErrorType.INSTANCE, "error", getLocation())));
+			}			
+			
 
-	/**
-	 * The CreateCompositeKey operator returning the first parameter of the
-	 * tuple expression result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class CreateCompositeKeyOperatorFirstParameter implements TernaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final CreateCompositeKeyOperatorFirstParameter INSTANCE = new CreateCompositeKeyOperatorFirstParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected CreateCompositeKeyOperatorFirstParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "CreateCompositeKeyOperator_1";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
-			return Collections.singleton(GoStringType.INSTANCE);
-		}
-	}
-
-	/**
-	 * The CreateCompositeKey operator returning the second parameter of the
-	 * tuple expression result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class CreateCompositeKeyOperatorSecondParameter implements TernaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final CreateCompositeKeyOperatorSecondParameter INSTANCE = new CreateCompositeKeyOperatorSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected CreateCompositeKeyOperatorSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "CreateCompositeKeyOperator_2";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
-			return Collections.singleton(GoErrorType.INSTANCE);
+			return ret;
 		}
 	}
 }

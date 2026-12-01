@@ -1,23 +1,16 @@
 package it.unive.golisa.cfg.statement.block;
 
-import java.util.HashSet;
-import java.util.Set;
-
 import it.unive.lisa.analysis.AbstractDomain;
 import it.unive.lisa.analysis.AbstractLattice;
 import it.unive.lisa.analysis.AnalysisState;
-import it.unive.lisa.analysis.Lattice;
 import it.unive.lisa.analysis.ScopeToken;
 import it.unive.lisa.analysis.SemanticException;
 import it.unive.lisa.analysis.StatementStore;
 import it.unive.lisa.interprocedural.InterproceduralAnalysis;
-import it.unive.lisa.lattices.ExpressionSet;
 import it.unive.lisa.program.cfg.CFG;
 import it.unive.lisa.program.cfg.CodeLocation;
 import it.unive.lisa.program.cfg.edge.Edge;
 import it.unive.lisa.program.cfg.statement.Statement;
-import it.unive.lisa.program.cfg.statement.VariableRef;
-import it.unive.lisa.symbolic.SymbolicExpression;
 import it.unive.lisa.util.datastructures.graph.GraphVisitor;
 
 /**
@@ -27,13 +20,11 @@ import it.unive.lisa.util.datastructures.graph.GraphVisitor;
  */
 public class CloseBlock extends Statement {
 
-	private OpenBlock open;
-	
-	private Set<VariableRef> redeclareds;
+	private final OpenBlock open;
 
 	/**
 	 * Builds the close of a code block.
-	 * 
+	 *
 	 * @param cfg      the cfg that this statement belongs to
 	 * @param location the location where this statement is defined within the
 	 *                     source file
@@ -42,7 +33,14 @@ public class CloseBlock extends Statement {
 	public CloseBlock(CFG cfg, CodeLocation location, OpenBlock open) {
 		super(cfg, location);
 		this.open = open;
-		this.redeclareds = new HashSet<>();
+	}
+	
+	/**
+	 * Yields the corresponding open block.
+	 * @return the open block.
+	 */
+	public OpenBlock getOpenBlock() {
+		return open;
 	}
 
 	@Override
@@ -94,16 +92,8 @@ public class CloseBlock extends Statement {
 			AnalysisState<A> entryState, InterproceduralAnalysis<A, D> interprocedural, StatementStore<A> expressions)
 			throws SemanticException {
 		// The close block does not compute any symbolic expression, so it
-		// returns just popping the scope on the analysis state in case of redeclared variables
-		AnalysisState<A> res = entryState;
-		AnalysisState<A> popScope = entryState.popScope(new ScopeToken(open), this);
-		ExpressionSet exprs = popScope.getExecution().getComputedExpressions();
-		
-		for(VariableRef ref : redeclareds) {
-			Lattice<?> info = popScope.getExecutionInfo(ref.getVariable().getName());
-			res = res.storeExecutionInfo(ref.getVariable().getName(), info);
-		}
-		return res;
-
+		// just pops the scope on the analysis state, restoring the bindings
+		// that were shadowed by declarations made inside the block
+		return entryState.popScope(new ScopeToken(open), this);
 	}
 }

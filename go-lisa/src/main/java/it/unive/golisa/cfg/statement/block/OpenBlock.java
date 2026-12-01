@@ -74,7 +74,6 @@ public class OpenBlock extends Statement {
 			AnalysisState<A> entryState, InterproceduralAnalysis<A, D> interprocedural, StatementStore<A> expressions)
 			throws SemanticException {
 		AnalysisState<A> scoped = entryState.pushScope(new ScopeToken(this), this);
-		scoped.withExecution(scoped.getExecution().forgetIdentifiersIf(OutOfScopeIdentifier.class::isInstance, this));
 		return scoped;
 
 	}

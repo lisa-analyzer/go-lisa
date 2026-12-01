@@ -1,5 +1,7 @@
 package it.unive.golisa.cfg.runtime.strconv;
 
+import java.util.Collection;
+
 import it.unive.golisa.cfg.expression.literal.GoTupleExpression;
 import it.unive.golisa.cfg.type.GoStringType;
 import it.unive.golisa.cfg.type.composite.GoErrorType;
@@ -12,22 +14,22 @@ import it.unive.lisa.analysis.SemanticException;
 import it.unive.lisa.analysis.StatementStore;
 import it.unive.lisa.interprocedural.InterproceduralAnalysis;
 import it.unive.lisa.program.CodeUnit;
+import it.unive.lisa.program.Unit;
+import it.unive.lisa.program.annotations.Annotation;
 import it.unive.lisa.program.annotations.Annotations;
 import it.unive.lisa.program.cfg.CFG;
 import it.unive.lisa.program.cfg.CodeLocation;
+import it.unive.lisa.program.cfg.CodeMember;
 import it.unive.lisa.program.cfg.CodeMemberDescriptor;
 import it.unive.lisa.program.cfg.NativeCFG;
 import it.unive.lisa.program.cfg.Parameter;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
+import it.unive.lisa.program.cfg.statement.call.ResolvedCall;
 import it.unive.lisa.symbolic.SymbolicExpression;
-import it.unive.lisa.symbolic.value.UnaryExpression;
-import it.unive.lisa.symbolic.value.operator.unary.UnaryOperator;
-import it.unive.lisa.type.Type;
-import it.unive.lisa.type.TypeSystem;
-import java.util.Collections;
-import java.util.Set;
+import it.unive.lisa.symbolic.value.Constant;
+import it.unive.lisa.symbolic.value.Identifier;
 
 /**
  * func Atoi(s string) (int, error).
@@ -100,84 +102,45 @@ public class Atoi extends NativeCFG {
 		public <A extends AbstractLattice<A>, D extends AbstractDomain<A>> AnalysisState<A> fwdUnarySemantics(
 				InterproceduralAnalysis<A, D> interprocedural, AnalysisState<A> state, SymbolicExpression expr,
 				StatementStore<A> expressions) throws SemanticException {
-
-			UnaryExpression lExp = new UnaryExpression(GoIntType.INSTANCE, expr, AtoiOperatorFirstParameter.INSTANCE,
-					getLocation());
-			UnaryExpression rExp = new UnaryExpression(GoErrorType.INSTANCE, expr, AtoiOperatorSecondParameter.INSTANCE,
-					getLocation());
-
+					
 			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(), GoIntType.INSTANCE, GoErrorType.INSTANCE);
 
-			return GoTupleExpression.allocateTupleExpression(interprocedural, state, new Annotations(), original,
-					getLocation(),
+			Unit unit = getProgram().getUnit("strconv");
+			Collection<CodeMember> members = unit.getCodeMembersByName("Atoi");
+
+			Annotations annots = new Annotations();
+			for (CodeMember cm : members) {
+				for (Annotation a : cm.getDescriptor().getAnnotations()) {
+					annots.addAnnotation(a);
+				}
+			}
+			
+			if (original instanceof ResolvedCall)
+				for (CodeMember target : ((ResolvedCall) original).getTargets())
+					for (Annotation ann : target.getDescriptor().getAnnotations())
+						annots.addAnnotation(ann);
+			
+			AnalysisState<A> pState = interprocedural.getAnalysis().smallStepSemantics(state, expr, original);
+			
+			AnalysisState<A> ret = state.bottom();
+			
+			for(SymbolicExpression exp : interprocedural.getAnalysis().rewrite(state, state.getExecutionExpressions(), original)) {
+				if(exp instanceof Identifier) {
+					Identifier v = (Identifier) exp;
+					for (Annotation ann : annots)
+						v.addAnnotation(ann);
+				}
+				
+				ret = ret.lub(GoTupleExpression.allocateTupleExpression(interprocedural, pState,
+					annots, 
+					this,
+					getLocation(), 
 					tupleType,
-					lExp,
-					rExp);
-		}
+					exp,
+					new Constant(GoErrorType.INSTANCE, "error", getLocation())));
+			}			
 
-	}
-
-	/**
-	 * The Atoi operator returning the first parameter of the tuple expression
-	 * result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class AtoiOperatorFirstParameter implements UnaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final AtoiOperatorFirstParameter INSTANCE = new AtoiOperatorFirstParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected AtoiOperatorFirstParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "AtoiOperator_1";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> argument) {
-			return Collections.singleton(GoIntType.INSTANCE);
-		}
-	}
-
-	/**
-	 * The Atoi operator returning the second parameter of the tuple expression
-	 * result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class AtoiOperatorSecondParameter implements UnaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final AtoiOperatorSecondParameter INSTANCE = new AtoiOperatorSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected AtoiOperatorSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "AtoiOperator_2";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> argument) {
-			return Collections.singleton(GoErrorType.INSTANCE);
+			return ret;
 		}
 	}
 }

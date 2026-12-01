@@ -136,6 +136,7 @@ import it.unive.golisa.cfg.statement.GoFallThrough;
 import it.unive.golisa.cfg.statement.GoReturn;
 import it.unive.golisa.cfg.statement.GoRoutine;
 import it.unive.golisa.cfg.statement.GoTo;
+import it.unive.golisa.cfg.statement.GoVariableRef;
 import it.unive.golisa.cfg.statement.assignment.GoAssignment;
 import it.unive.golisa.cfg.statement.assignment.GoConstantDeclaration;
 import it.unive.golisa.cfg.statement.assignment.GoMultiAssignment;
@@ -178,6 +179,8 @@ import it.unive.lisa.program.cfg.edge.Edge;
 import it.unive.lisa.program.cfg.edge.FalseEdge;
 import it.unive.lisa.program.cfg.edge.SequentialEdge;
 import it.unive.lisa.program.cfg.edge.TrueEdge;
+import it.unive.lisa.program.cfg.statement.Break;
+import it.unive.lisa.program.cfg.statement.Continue;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.NoOp;
 import it.unive.lisa.program.cfg.statement.Ret;
@@ -298,7 +301,11 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 	private NodeList<CFG, Statement, Edge> matrix;
 
 	private final LinkedList<BlockInfo> blockList = new LinkedList<>();
-
+	
+	private boolean isLoopBlock = false;
+	
+	private final LinkedList<CloseBlock> loopCloseTracker = new LinkedList<>();
+	
 	private final Collection<ControlFlowStructure> cfs;
 
 	private final Map<String, Set<IdInfo>> visibleIds;
@@ -727,13 +734,20 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 			return Triple.of(noop, block, noop);
 		}
 
+
 		blockDeep++;
 
 		OpenBlock open = new OpenBlock(cfg, locationOf(ctx.L_CURLY()));
 		block.addNode(open);
 
 		CloseBlock close = new CloseBlock(cfg, locationOf(ctx.R_CURLY()), open);
-
+		
+		boolean removeLastCloseBlock=false;
+		if(isLoopBlock) {
+			isLoopBlock = false;
+			loopCloseTracker.addLast(close);
+			removeLastCloseBlock=true;
+		}
 		blockList.addLast(new BlockInfo(open));
 
 		Triple<Statement, NodeList<CFG, Statement, Edge>,
@@ -746,6 +760,8 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 		if (isReturnStmt(last)) {
 			blockDeep--;
 			blockList.removeLast();
+			if(removeLastCloseBlock)
+				loopCloseTracker.removeLast();
 			return Triple.of(open, block, last);
 		}
 		if (isGoTo(last)) {
@@ -753,6 +769,8 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 			// blocks will be added in the post processing
 			blockDeep--;
 			blockList.removeLast();
+			if(removeLastCloseBlock)
+				loopCloseTracker.removeLast();
 			return Triple.of(open, block, last);
 		}
 
@@ -761,6 +779,8 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 
 		blockDeep--;
 		blockList.removeLast();
+		if(removeLastCloseBlock)
+			loopCloseTracker.removeLast();
 
 		return Triple.of(open, block, close);
 	}
@@ -1260,11 +1280,10 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 		// e.g., x++ -> x = x + 1 and x-- -> x = x - 1
 		if (ctx.PLUS_PLUS() != null)
 			asg = new GoAssignment(cfg, location, exp,
-					new GoSum(cfg, location, exp, new GoInteger(cfg, location, 1)), blockList, getContainingBlock());
+					new GoSum(cfg, location, exp, new GoInteger(cfg, location, 1)), blockList);
 		else
 			asg = new GoAssignment(cfg, location, exp,
-					new GoSubtraction(cfg, location, exp, new GoInteger(cfg, location, 1)), blockList,
-					getContainingBlock());
+					new GoSubtraction(cfg, location, exp, new GoInteger(cfg, location, 1)), blockList);
 
 		block.addNode(asg);
 		storeIds(asg);
@@ -1315,7 +1334,7 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 				Expression exp = buildExpressionFromAssignment(new SourceCodeLocation(file, line, col), lhs,
 						ctx.assign_op(), visitExpression(exps.expression(i)));
 
-				GoAssignment asg = new GoAssignment(cfg, locationOf(ctx), lhs, exp, blockList, getContainingBlock());
+				GoAssignment asg = new GoAssignment(cfg, locationOf(ctx), lhs, exp, blockList);
 				block.addNode(asg);
 				storeIds(asg);
 
@@ -1561,13 +1580,17 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 	@Override
 	public Triple<Statement, NodeList<CFG, Statement, Edge>, Statement> visitBreakStmt(BreakStmtContext ctx) {
 		NodeList<CFG, Statement, Edge> block = new NodeList<>(SEQUENTIAL_SINGLETON);
-		NoOp breakSt = new NoOp(cfg, locationOf(ctx));
+		Break breakSt = new Break(cfg, locationOf(ctx), null);
 		block.addNode(breakSt);
 		storeIds(breakSt);
-
+		
+		CloseBlock instrumentedCloseBlock = new CloseBlock(cfg, locationOf(ctx), loopCloseTracker.getLast().getOpenBlock());
+		block.addNode(instrumentedCloseBlock);
+		
 		Statement exit = exitPoints.get(exitPoints.size() - 1);
 		block.addNode(exit);
-		addEdge(new SequentialEdge(breakSt, exit), block);
+		addEdge(new SequentialEdge(breakSt, instrumentedCloseBlock), block);
+		addEdge(new SequentialEdge(instrumentedCloseBlock, exit), block);
 		return Triple.of(breakSt, block, breakSt);
 	}
 
@@ -1575,13 +1598,13 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 	public Triple<Statement, NodeList<CFG, Statement, Edge>, Statement> visitContinueStmt(
 			ContinueStmtContext ctx) {
 		NodeList<CFG, Statement, Edge> block = new NodeList<>(SEQUENTIAL_SINGLETON);
-		NoOp continueSt = new NoOp(cfg, locationOf(ctx));
+		
+		Continue continueSt = new Continue(cfg, locationOf(ctx), null);
 		block.addNode(continueSt);
 		storeIds(continueSt);
 
-		Statement entry = entryPoints.get(entryPoints.size() - 1);
-		block.addNode(entry);
-		addEdge(new SequentialEdge(continueSt, entry), block);
+		block.addNode(loopCloseTracker.getLast());
+		addEdge(new SequentialEdge(continueSt, loopCloseTracker.getLast()), block);
 		return Triple.of(continueSt, block, continueSt);
 	}
 
@@ -1854,7 +1877,7 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 		storeIds(cond);
 
 		entryPoints.add(cond);
-
+		isLoopBlock = true;
 		Triple<Statement, NodeList<CFG, Statement, Edge>, Statement> body = visitBlock(ctx.block());
 		block.mergeWith(body.getMiddle());
 
@@ -1879,7 +1902,7 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 		storeIds(guard);
 
 		entryPoints.add(guard);
-
+		isLoopBlock = true;
 		Triple<Statement, NodeList<CFG, Statement, Edge>, Statement> body = visitBlock(ctx.block());
 		block.mergeWith(body.getMiddle());
 
@@ -1956,8 +1979,6 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 
 		entryPoints.add(rangeNode);
 
-		entryPoints.add(rangeNode);
-
 		block.addNode(rangeNode);
 		addEdge(new FalseEdge(rangeNode, exitNode), block);
 
@@ -1971,6 +1992,7 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 		}
 
 		NodeList<CFG, Statement, Edge> body = new NodeList<>(SEQUENTIAL_SINGLETON);
+		isLoopBlock = true;
 		Triple<Statement, NodeList<CFG, Statement, Edge>, Statement> inner = visitBlock(ctx.block());
 		body.mergeWith(inner.getMiddle());
 		block.mergeWith(body);
@@ -2045,8 +2067,10 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 			innerBlock.addNode(emptyBlock);
 			storeIds(exitNode);
 			inner = Triple.of(emptyBlock, innerBlock, emptyBlock);
-		} else
+		} else {
+			isLoopBlock = true;
 			inner = visitBlock(ctx.block());
+		}
 		block.mergeWith(inner.getMiddle());
 
 		Statement exitNodeBlock = inner.getRight();
@@ -2401,8 +2425,10 @@ public class GoCodeMemberVisitor extends GoParserBaseVisitor<Object> {
 				return new GoBoolean(cfg, location, Boolean.parseBoolean(stringId));
 			else if (constants.containsKey(stringId))
 				return visitExpression(constants.get(stringId));
-			else
+			else if (blockList.isEmpty())
 				return new VariableRef(cfg, location, stringId);
+			else
+				return new GoVariableRef(cfg, location, stringId, blockList, getContainingBlock());
 		}
 
 		Object child = visitChildren(ctx);

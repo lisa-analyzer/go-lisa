@@ -14,28 +14,29 @@ import it.unive.lisa.analysis.SemanticException;
 import it.unive.lisa.analysis.StatementStore;
 import it.unive.lisa.interprocedural.InterproceduralAnalysis;
 import it.unive.lisa.program.CompilationUnit;
+import it.unive.lisa.program.Unit;
+import it.unive.lisa.program.annotations.Annotation;
 import it.unive.lisa.program.annotations.Annotations;
 import it.unive.lisa.program.cfg.CFG;
 import it.unive.lisa.program.cfg.CodeLocation;
+import it.unive.lisa.program.cfg.CodeMember;
 import it.unive.lisa.program.cfg.CodeMemberDescriptor;
 import it.unive.lisa.program.cfg.NativeCFG;
 import it.unive.lisa.program.cfg.Parameter;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
+import it.unive.lisa.program.cfg.statement.call.ResolvedCall;
 import it.unive.lisa.symbolic.SymbolicExpression;
-import it.unive.lisa.symbolic.heap.HeapDereference;
-import it.unive.lisa.symbolic.heap.HeapReference;
-import it.unive.lisa.symbolic.heap.MemoryAllocation;
 import it.unive.lisa.symbolic.value.Constant;
+import it.unive.lisa.symbolic.value.Identifier;
 import it.unive.lisa.symbolic.value.TernaryExpression;
 import it.unive.lisa.symbolic.value.operator.ternary.TernaryOperator;
-import it.unive.lisa.type.ReferenceType;
 import it.unive.lisa.type.Type;
 import it.unive.lisa.type.TypeSystem;
 import it.unive.lisa.type.Untyped;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -121,97 +122,57 @@ public class GetStateByRange extends NativeCFG {
 				SymbolicExpression middle, SymbolicExpression right, StatementStore<A> expressions)
 				throws SemanticException {
 			Type allocType = StateQueryIteratorInterface.getStateQueryIteratorInterfaceType(getProgram());
-			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(),
-					new ReferenceType(allocType), GoErrorType.INSTANCE);
 
-			// Allocates the new heap allocation
-			MemoryAllocation created = new MemoryAllocation(allocType, left.getCodeLocation(), new Annotations(), true);
-			HeapReference ref = new HeapReference(new ReferenceType(allocType), created, left.getCodeLocation());
-			HeapDereference deref = new HeapDereference(allocType, ref, left.getCodeLocation());
-			AnalysisState<A> asg = state.bottom();
+			GoTupleType tupleType = GoTupleType.getTupleTypeOf(original.getLocation(), allocType, GoErrorType.INSTANCE);
 
-			// Retrieves all the identifiers reachable from expr
-			Collection<SymbolicExpression> reachableIds = interprocedural.getAnalysis().reachableFrom(state, left,
-					this).elements;
-			for (SymbolicExpression id : reachableIds) {
-				HeapDereference derefId = new HeapDereference(Untyped.INSTANCE, id, left.getCodeLocation());
-				TernaryExpression lExp = new TernaryExpression(Untyped.INSTANCE, derefId, middle, right,
-						GetStateByRangeOperatorFirstParameter.INSTANCE, getLocation());
-				asg = asg.lub(interprocedural.getAnalysis().assign(state, deref, lExp, original));
+			
+			Unit unit = getProgram().getUnit("shim");
+			Collection<CodeMember> members = unit.getCodeMembersByName("GetStateByRange");
+
+			Annotations annots = new Annotations();
+			for (CodeMember cm : members) {
+				for (Annotation a : cm.getDescriptor().getAnnotations()) {
+					annots.addAnnotation(a);
+				}
 			}
+			
+			if (original instanceof ResolvedCall)
+				for (CodeMember target : ((ResolvedCall) original).getTargets())
+					for (Annotation ann : target.getDescriptor().getAnnotations())
+						annots.addAnnotation(ann);
+			
+			TernaryOperator operator = new TernaryOperator() {
+				
+				@Override
+				public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
+					Set<Type> result = new HashSet<>();
+					result.add(tupleType);
+					return result;
+				}
+			};
+			
+			AnalysisState<A> pState = interprocedural.getAnalysis().smallStepSemantics(state, new TernaryExpression(getStaticType(), left, middle, right, operator, getLocation()), original);
+			
+			AnalysisState<A> ret = state.bottom();
+			
+			for(SymbolicExpression exp : interprocedural.getAnalysis().rewrite(state, state.getExecutionExpressions(), original)) {
+				if(exp instanceof Identifier) {
+					Identifier v = (Identifier) exp;
+					for (Annotation ann : annots)
+						v.addAnnotation(ann);
+				}
+				
+				ret = ret.lub(GoTupleExpression.allocateTupleExpression(interprocedural, pState,
+					annots, 
+					this,
+					getLocation(), 
+					tupleType,
+					exp,
+					new Constant(GoErrorType.INSTANCE, "error", getLocation())));
+			}			
 
-			TernaryExpression rExp = new TernaryExpression(GoErrorType.INSTANCE,
-					new Constant(Untyped.INSTANCE, 1, getLocation()), middle, right,
-					GetStateByRangeSecondParameter.INSTANCE, getLocation());
+			return ret;
 
-			return GoTupleExpression.allocateTupleExpression(interprocedural, asg, new Annotations(), this,
-					getLocation(), tupleType,
-					ref,
-					rExp);
-		}
-	}
-
-	/**
-	 * The GetStateByRange operator returning the first parameter of the tuple
-	 * expression result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class GetStateByRangeOperatorFirstParameter implements TernaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final GetStateByRangeOperatorFirstParameter INSTANCE = new GetStateByRangeOperatorFirstParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected GetStateByRangeOperatorFirstParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "GetStateByRangeOperator_1";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
-			return Collections.singleton(Untyped.INSTANCE);
-		}
-	}
-
-	/**
-	 * The GetStateByRange operator returning the second parameter of the tuple
-	 * expression result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class GetStateByRangeSecondParameter implements TernaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final GetStateByRangeSecondParameter INSTANCE = new GetStateByRangeSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected GetStateByRangeSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "GetStateByRangeOperator_2";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> middle, Set<Type> right) {
-			return Collections.singleton(GoErrorType.INSTANCE);
 		}
 	}
 }

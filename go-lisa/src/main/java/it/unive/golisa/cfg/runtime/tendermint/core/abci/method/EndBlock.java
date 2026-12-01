@@ -5,6 +5,7 @@ import it.unive.golisa.cfg.runtime.tendermint.core.abci.type.RequestEndBlock;
 import it.unive.lisa.analysis.AbstractDomain;
 import it.unive.lisa.analysis.AbstractLattice;
 import it.unive.lisa.analysis.AnalysisState;
+import it.unive.lisa.analysis.ScopeToken;
 import it.unive.lisa.analysis.SemanticException;
 import it.unive.lisa.analysis.StatementStore;
 import it.unive.lisa.interprocedural.InterproceduralAnalysis;
@@ -19,6 +20,7 @@ import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
 import it.unive.lisa.symbolic.SymbolicExpression;
+import it.unive.lisa.symbolic.value.OutOfScopeIdentifier;
 import it.unive.lisa.symbolic.value.PushAny;
 
 /**
@@ -95,7 +97,11 @@ public class EndBlock extends NativeCFG {
 		public <A extends AbstractLattice<A>, D extends AbstractDomain<A>> AnalysisState<A> fwdBinarySemantics(
 				InterproceduralAnalysis<A, D> interprocedural, AnalysisState<A> state, SymbolicExpression left,
 				SymbolicExpression right, StatementStore<A> expressions) throws SemanticException {
-			return interprocedural.getAnalysis().smallStepSemantics(state,
+			
+			AnalysisState<A> scoped = state.popScope(new ScopeToken(this), this);
+			scoped.withExecution(scoped.getExecution().forgetIdentifiersIf(OutOfScopeIdentifier.class::isInstance, this));
+			
+			return interprocedural.getAnalysis().smallStepSemantics(scoped,
 					new PushAny(RequestEndBlock.getRequestEndBlockType(null), getLocation()),
 					original);
 		}

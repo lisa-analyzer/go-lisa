@@ -2,7 +2,6 @@ package it.unive.golisa.cfg.runtime.shim.method;
 
 import it.unive.golisa.cfg.expression.literal.GoTupleExpression;
 import it.unive.golisa.cfg.runtime.shim.type.ChaincodeStub;
-import it.unive.golisa.cfg.runtime.shim.type.StateQueryIterator;
 import it.unive.golisa.cfg.runtime.shim.type.StateQueryIteratorInterface;
 import it.unive.golisa.cfg.type.GoStringType;
 import it.unive.golisa.cfg.type.composite.GoErrorType;
@@ -27,19 +26,18 @@ import it.unive.lisa.program.cfg.Parameter;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
+import it.unive.lisa.program.cfg.statement.call.ResolvedCall;
 import it.unive.lisa.symbolic.SymbolicExpression;
-import it.unive.lisa.symbolic.heap.HeapDereference;
-import it.unive.lisa.symbolic.heap.HeapReference;
-import it.unive.lisa.symbolic.heap.MemoryAllocation;
 import it.unive.lisa.symbolic.value.BinaryExpression;
 import it.unive.lisa.symbolic.value.Constant;
+import it.unive.lisa.symbolic.value.Identifier;
 import it.unive.lisa.symbolic.value.operator.binary.BinaryOperator;
 import it.unive.lisa.type.ReferenceType;
 import it.unive.lisa.type.Type;
 import it.unive.lisa.type.TypeSystem;
 import it.unive.lisa.type.Untyped;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -121,9 +119,13 @@ public class GetQueryResult extends NativeCFG {
 				InterproceduralAnalysis<A, D> interprocedural, AnalysisState<A> state, SymbolicExpression left,
 				SymbolicExpression right, StatementStore<A> expressions) throws SemanticException {
 
-			Unit unit = getProgram().getUnit("ChaincodeStub");
-			Collection<
-					CodeMember> members = ((CompilationUnit) unit).getInstanceCodeMembersByName("GetQueryResult", true);
+
+			Type allocType = StateQueryIteratorInterface.getStateQueryIteratorInterfaceType(getProgram());
+			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(),
+					new ReferenceType(allocType), GoErrorType.INSTANCE);
+			
+			Unit unit = getProgram().getUnit("shim");
+			Collection<CodeMember> members = unit.getCodeMembersByName("GetQueryResult");
 
 			Annotations annots = new Annotations();
 			for (CodeMember cm : members) {
@@ -131,100 +133,43 @@ public class GetQueryResult extends NativeCFG {
 					annots.addAnnotation(a);
 				}
 			}
+			
+			if (original instanceof ResolvedCall)
+				for (CodeMember target : ((ResolvedCall) original).getTargets())
+					for (Annotation ann : target.getDescriptor().getAnnotations())
+						annots.addAnnotation(ann);
+			
+			BinaryOperator operator = new BinaryOperator() {
+				
+				@Override
+				public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
+					Set<Type> result = new HashSet<>();
+					result.add(tupleType);
+					return result;
+				}
+			};
+			
+			AnalysisState<A> pState = interprocedural.getAnalysis().smallStepSemantics(state, new BinaryExpression(getStaticType(), left, right, operator, getLocation()), original);
+			
+			AnalysisState<A> ret = state.bottom();
+			
+			for(SymbolicExpression exp : interprocedural.getAnalysis().rewrite(state, state.getExecutionExpressions(), original)) {
+				if(exp instanceof Identifier) {
+					Identifier v = (Identifier) exp;
+					for (Annotation ann : annots)
+						v.addAnnotation(ann);
+				}
+				
+				ret = ret.lub(GoTupleExpression.allocateTupleExpression(interprocedural, pState,
+					annots, 
+					this,
+					getLocation(), 
+					tupleType,
+					exp,
+					new Constant(GoErrorType.INSTANCE, "error", getLocation())));
+			}			
 
-			Type allocType = StateQueryIteratorInterface.getStateQueryIteratorInterfaceType(getProgram());
-			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(),
-					new ReferenceType(allocType), GoErrorType.INSTANCE);
-
-			// Allocates the new heap allocation
-			MemoryAllocation created = new MemoryAllocation(allocType, left.getCodeLocation(), annots, true);
-			HeapReference ref = new HeapReference(new ReferenceType(allocType), created, left.getCodeLocation());
-			HeapDereference deref = new HeapDereference(allocType, ref, left.getCodeLocation());
-			AnalysisState<A> asg = state.bottom();
-
-			// Retrieves all the identifiers reachable from expr
-			Collection<SymbolicExpression> reachableIds = interprocedural.getAnalysis().reachableFrom(state, left,
-					this).elements;
-			for (SymbolicExpression id : reachableIds) {
-				HeapDereference derefId = new HeapDereference(Untyped.INSTANCE, id, left.getCodeLocation());
-				BinaryExpression lExp = new BinaryExpression(Untyped.INSTANCE, derefId, right,
-						GetQueryResultOperatorFirstParameter.INSTANCE, getLocation());
-				asg = asg.lub(interprocedural.getAnalysis().assign(state, deref, lExp, original));
-			}
-
-			BinaryExpression rExp = new BinaryExpression(GoErrorType.INSTANCE,
-					new Constant(Untyped.INSTANCE, 1, getLocation()), right,
-					GetQueryResultSecondParameter.INSTANCE, getLocation());
-
-			return GoTupleExpression.allocateTupleExpression(interprocedural, asg, new Annotations(), this,
-					getLocation(), tupleType,
-					ref,
-					rExp);
-
-		}
-	}
-
-	/**
-	 * The GetQueryResult operator returning the first parameter of the tuple
-	 * expression result.
-	 * 
-	 * @author <a href="mailto:luca.olivieri@unive.it">Luca Olivieri</a>
-	 */
-	public static class GetQueryResultOperatorFirstParameter implements BinaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final GetQueryResultOperatorFirstParameter INSTANCE = new GetQueryResultOperatorFirstParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected GetQueryResultOperatorFirstParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "GetQueryResultOperator_1";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
-			return Collections.singleton(StateQueryIterator.INSTANCE);
-		}
-	}
-
-	/**
-	 * The GetQueryResult operator returning the second parameter of the tuple
-	 * expression result.
-	 * 
-	 * @author <a href="mailto:luca.olivieri@unive.it">Luca Olivieri</a>
-	 */
-	public static class GetQueryResultSecondParameter implements BinaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final GetQueryResultSecondParameter INSTANCE = new GetQueryResultSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected GetQueryResultSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "GetQueryResultOperator_2";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
-			return Collections.singleton(GoErrorType.INSTANCE);
+			return ret;
 		}
 	}
 }

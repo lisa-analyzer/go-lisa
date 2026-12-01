@@ -24,15 +24,16 @@ import it.unive.lisa.program.cfg.Parameter;
 import it.unive.lisa.program.cfg.statement.Expression;
 import it.unive.lisa.program.cfg.statement.PluggableStatement;
 import it.unive.lisa.program.cfg.statement.Statement;
+import it.unive.lisa.program.cfg.statement.call.ResolvedCall;
 import it.unive.lisa.symbolic.SymbolicExpression;
-import it.unive.lisa.symbolic.heap.HeapDereference;
-import it.unive.lisa.symbolic.heap.HeapReference;
-import it.unive.lisa.symbolic.heap.MemoryAllocation;
 import it.unive.lisa.symbolic.value.BinaryExpression;
+import it.unive.lisa.symbolic.value.Constant;
+import it.unive.lisa.symbolic.value.Identifier;
 import it.unive.lisa.symbolic.value.operator.binary.BinaryOperator;
 import it.unive.lisa.type.ReferenceType;
 import it.unive.lisa.type.Type;
 import it.unive.lisa.type.TypeSystem;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Set;
@@ -121,90 +122,67 @@ public class Parse extends NativeCFG {
 					annots.addAnnotation(a);
 				}
 			}
+			
+			if (original instanceof ResolvedCall)
+				for (CodeMember target : ((ResolvedCall) original).getTargets())
+					for (Annotation ann : target.getDescriptor().getAnnotations())
+						annots.addAnnotation(ann);
 
 			Type timeType = Time.getTimeType(getProgram());
 			GoTupleType tupleType = GoTupleType.getTupleTypeOf(getLocation(),
 					new ReferenceType(timeType), GoErrorType.INSTANCE);
 
-			// Allocates the new heap allocation
-			MemoryAllocation created = new MemoryAllocation(timeType, left.getCodeLocation(), annots, true);
-			HeapReference ref = new HeapReference(new ReferenceType(timeType), created, left.getCodeLocation());
-			HeapDereference deref = new HeapDereference(timeType, ref, left.getCodeLocation());
+			BinaryOperator binaryOperator = new ParseOperator(tupleType);
 
-			BinaryExpression rExp = new BinaryExpression(timeType, left, right,
-					ParseOperatorFirstParameter.INSTANCE, getLocation());
-			BinaryExpression lExp = new BinaryExpression(GoErrorType.INSTANCE, left, right,
-					ParseOperatorFirstParameter.INSTANCE, getLocation());
-			state = interprocedural.getAnalysis().assign(state, deref, rExp, original);
+			AnalysisState<A> pState = interprocedural.getAnalysis().smallStepSemantics(state, new BinaryExpression(tupleType, left, right, binaryOperator, getLocation()), original);
+			
+			AnalysisState<A> ret = state.bottom();
+			
+			for(SymbolicExpression exp : interprocedural.getAnalysis().rewrite(state, state.getExecutionExpressions(), original)) {
+				if(exp instanceof Identifier) {
+					Identifier v = (Identifier) exp;
+					for (Annotation ann : annots)
+						v.addAnnotation(ann);
+				}
+				
+				ret = ret.lub(GoTupleExpression.allocateTupleExpression(interprocedural, pState,
+					annots, 
+					this,
+					getLocation(), 
+					tupleType,
+					exp,
+					new Constant(GoErrorType.INSTANCE, "error", getLocation())));
+			}			
 
-			return GoTupleExpression.allocateTupleExpression(interprocedural, state, new Annotations(), this,
-					getLocation(), tupleType,
-					ref,
-					lExp);
+			return ret;
 		}
-	}
-
-	/**
-	 * The Parse operator returning the second parameter of the tuple expression
-	 * result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class ParseOperatorFirstParameter implements BinaryOperator {
-
+	
+	
 		/**
-		 * The singleton instance of this class.
+		 * The parse operator returning the tuple expression result.
+		 * 
+		 * @author <a href="luca.olivieri@unive.it">Luca Olivieri</a>
 		 */
-		public static final ParseOperatorFirstParameter INSTANCE = new ParseOperatorFirstParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected ParseOperatorFirstParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "ParseOperator_1";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
-			return Collections.singleton(Time.getTimeType(null));
-		}
-	}
-
-	/**
-	 * The Parse operator returning the second parameter of the tuple expression
-	 * result.
-	 * 
-	 * @author <a href="mailto:vincenzo.arceri@unipr.it">Vincenzo Arceri</a>
-	 */
-	public static class ParseOperatorSecondParameter implements BinaryOperator {
-
-		/**
-		 * The singleton instance of this class.
-		 */
-		public static final ParseOperatorSecondParameter INSTANCE = new ParseOperatorSecondParameter();
-
-		/**
-		 * Builds the operator. This constructor is visible to allow
-		 * subclassing: instances of this class should be unique, and the
-		 * singleton can be retrieved through field {@link #INSTANCE}.
-		 */
-		protected ParseOperatorSecondParameter() {
-		}
-
-		@Override
-		public String toString() {
-			return "ParseOperator_2";
-		}
-
-		@Override
-		public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
-			return Collections.singleton(GoErrorType.INSTANCE);
+		public static class ParseOperator implements BinaryOperator {
+		
+			private GoTupleType tupleType;
+		
+			// it should be unique, but for now create a tupleType require the location
+			public ParseOperator(GoTupleType tupleType) {
+				this.tupleType = tupleType;
+			}
+		
+			@Override
+			public String toString() {
+				return "Parse_Operator";
+			}
+		
+			@Override
+			public Set<Type> typeInference(TypeSystem types, Set<Type> left, Set<Type> right) {
+				return Collections.singleton(tupleType);
+			}
+			
+			
 		}
 	}
 }

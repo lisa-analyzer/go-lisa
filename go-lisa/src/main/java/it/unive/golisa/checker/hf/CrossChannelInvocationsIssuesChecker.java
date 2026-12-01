@@ -124,7 +124,7 @@ public class CrossChannelInvocationsIssuesChecker<H extends HeapValue<H>, T exte
 					"Detected possible cross-channel invocation. It may lead to a lack of transparency because no new transactions are created during the invocation.");
 			if (intraChaincode)
 				tool.warnOn(cch,
-						"Detected possible cross-channel invocation. It may lead to uncommited write operations during the execution of callee chaincode.");
+						"Detected possible cross-channel invocation. It may lead to uncommited write operations or event emissions during the execution of callee chaincode.");
 
 		}
 
@@ -185,7 +185,7 @@ public class CrossChannelInvocationsIssuesChecker<H extends HeapValue<H>, T exte
 				tool.warnOn(target,
 						"Detected cross-channel invocations on different channels. The other invocations: "
 								+ printOtherLocations(others)
-								+ ". They may lead to uncommited write operations during the execution of callee chaincode.");
+								+ ". They may lead to uncommited write operations or event emissions during the execution of callee chaincode.");
 		}
 	}
 
